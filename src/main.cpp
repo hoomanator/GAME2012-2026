@@ -109,7 +109,7 @@ int main()
 	}
 
 
-	CreateWindow(SCREEN_WIDTH, SCREEN_HEIGHT, "Week 12 - Lighting");
+	CreateWindow(SCREEN_WIDTH, SCREEN_HEIGHT, "Week 13 - Environment Mapping");
 
 
 	//shaders
@@ -130,6 +130,8 @@ int main()
 	GLuint vsVertexPositionColor = CreateShader(GL_VERTEX_SHADER, "./assets/shaders/vertex_color.vert");
 	GLuint vsColorBufferColor = CreateShader(GL_VERTEX_SHADER, "./assets/shaders/buffer_color.vert");
 	GLuint vsSkybox = CreateShader(GL_VERTEX_SHADER, "./assets/shaders/skybox.vert");
+	GLuint vsReflect = CreateShader(GL_VERTEX_SHADER, "./assets/shaders/reflect.vert");
+	GLuint vsRefract = CreateShader(GL_VERTEX_SHADER, "./assets/shaders/refract.vert");
 
 	// Fragment shaders:
 	GLuint fsLines = CreateShader(GL_FRAGMENT_SHADER, "./assets/shaders/lines.frag");
@@ -142,6 +144,8 @@ int main()
 	GLuint fsSkybox = CreateShader(GL_FRAGMENT_SHADER, "./assets/shaders/skybox.frag");
 	GLuint fsPhong = CreateShader(GL_FRAGMENT_SHADER, "./assets/shaders/phong.frag");
 	GLuint fsPhong2 = CreateShader(GL_FRAGMENT_SHADER, "./assets/shaders/phong2.frag");
+	GLuint fsReflect = CreateShader(GL_FRAGMENT_SHADER, "./assets/shaders/reflect.frag");
+	GLuint fsRefract = CreateShader(GL_FRAGMENT_SHADER, "./assets/shaders/refract.frag");
 
 	// Shader programs:
 	GLuint shaderUniformColor = CreateProgram(vs, fsUniformColor);
@@ -155,6 +159,8 @@ int main()
 	GLuint shaderSkybox = CreateProgram(vsSkybox, fsSkybox);
 	GLuint shaderPhong = CreateProgram(vs, fsPhong);
 	GLuint shaderPhong2 = CreateProgram(vs, fsPhong2);
+	GLuint shaderReflect = CreateProgram(vsReflect, fsReflect);
+	GLuint shaderRefract = CreateProgram(vsRefract, fsRefract);
 
 	// Add the triangle shaders
 	GLuint triangleVs = CreateShader(GL_VERTEX_SHADER, "./assets/shaders/vertex_color.vert");
@@ -411,6 +417,12 @@ int main()
 	float ambientFactor = 0.1f;
 	float diffuseFactor = 0.8f;
 	float specularPower = 32.0f;
+	float refractionIndex = 1.52;  //2.42 diamond , 1.52f; // Glass
+	int controlledObject = 0; // 0 = reflective, 1 = refractive (Tab toggles)
+
+	Vector3 reflectPosition = { -2.0f, 0.0f, 0.0f };
+	Vector3 refractPosition = { 2.0f, 0.0f, 0.0f };
+	float objectMoveSpeed = 3.0f;
 
 	/////////////////////////////////////////////
 
@@ -627,18 +639,51 @@ int main()
 
 		case 4:
 		{
-			glUseProgram(shaderTexture);
+			glUseProgram(shaderSkybox);
+			GLint u_mvp = glGetUniformLocation(shaderSkybox, "u_mvp");
+			Matrix world2 = MatrixIdentity(); // static skybox (no spinning)
 
-			GLint u_mvp = glGetUniformLocation(shaderTexture, "u_mvp");
-			Matrix world2 = MatrixRotateY(100.0f * tt * DEG2RAD);
-			Matrix mvp2 = world2 * view * proj;
+			Matrix viewSky = view;
+			viewSky.m12 = viewSky.m13 = viewSky.m14 = 0.0f;
+
+			// Skybox needs a perspective projection (orthographic flattens it into a single face)
+			Matrix projSky = MatrixPerspective(fov, aspect, near, far);
+
+			// Use the translation-free view so the skybox stays centered on the camera
+			Matrix mvp2 = world2 * viewSky * projSky;
 			glUniformMatrix4fv(u_mvp, 1, GL_FALSE, MatrixToFloat(mvp2));
 
-			GLint u_texture = glGetUniformLocation(shaderTexture, "u_tex");
-			glUniform1i(u_texture, 0);
+			GLint u_cubemap = glGetUniformLocation(shaderSkybox, "u_cubemap");
+			glUniform1i(u_cubemap, 0);
 			glActiveTexture(GL_TEXTURE0);
-			glBindTexture(GL_TEXTURE_2D, texGradient);
-			DrawMesh(headMesh);
+			glBindTexture(GL_TEXTURE_CUBE_MAP, skyboxTexture);
+			glDepthMask(GL_FALSE); // Disable depth writing for skybox
+			DrawMesh(cubeMesh);
+			glDepthMask(GL_TRUE);
+
+			// The skybox cube map is still bound to texture unit 0, so both shaders sample it from there.
+
+			// Reflective cube (left)
+			glUseProgram(shaderReflect);
+			world = MatrixTranslate(reflectPosition.x, reflectPosition.y, reflectPosition.z);
+			mvp = world * view * proj;
+			glUniformMatrix4fv(glGetUniformLocation(shaderReflect, "u_world"), 1, GL_FALSE, MatrixToFloat(world));
+			glUniformMatrix4fv(glGetUniformLocation(shaderReflect, "u_mvp"), 1, GL_FALSE, MatrixToFloat(mvp));
+			glUniform3f(glGetUniformLocation(shaderReflect, "u_cameraPosition"), cameraPosition.x, cameraPosition.y, cameraPosition.z);
+			glUniform1i(glGetUniformLocation(shaderReflect, "u_cubemap"), 0);
+			DrawMesh(cubeMesh);
+
+
+			// Refractive cube (right)
+			glUseProgram(shaderRefract);
+			world = MatrixTranslate(refractPosition.x, refractPosition.y, refractPosition.z);
+			mvp = world * view * proj;
+			glUniformMatrix4fv(glGetUniformLocation(shaderRefract, "u_world"), 1, GL_FALSE, MatrixToFloat(world));
+			glUniformMatrix4fv(glGetUniformLocation(shaderRefract, "u_mvp"), 1, GL_FALSE, MatrixToFloat(mvp));
+			glUniform3f(glGetUniformLocation(shaderRefract, "u_cameraPosition"), cameraPosition.x, cameraPosition.y, cameraPosition.z);
+			glUniform1i(glGetUniformLocation(shaderRefract, "u_cubemap"), 0);
+			glUniform1f(glGetUniformLocation(shaderRefract, "u_refractiveRatio"), 1.0f / refractionIndex); // air (1.0) -> material			
+			DrawMesh(cubeMesh);
 			break;
 		}
 
@@ -825,6 +870,22 @@ int main()
 		ImGui::SliderFloat3("Light Color", &lightColor.x, 0.0f, 1.0f);
 		ImGui::SliderFloat3("Orbit Light Position", &lightPosition.x, -10.0f, 10.0f);
 		ImGui::SliderFloat("Orbit Light Radius", &lightRadius, 0.25f, 10.0f);
+
+		ImGui::SliderFloat("Refractive Index", &refractionIndex, 1.0f, 3.0f);
+
+		ImGui::Separator();
+		ImGui::Text("Case 4 objects: Tab = switch, I/K/J/L = move, U/O = down/up");
+		ImGui::RadioButton("Control Reflective", &controlledObject, 0);
+		ImGui::SameLine();
+		ImGui::RadioButton("Control Refractive", &controlledObject, 1);
+		ImGui::SliderFloat3("Reflective Position", &reflectPosition.x, -10.0f, 10.0f);
+		ImGui::SliderFloat3("Refractive Position", &refractPosition.x, -10.0f, 10.0f);
+		ImGui::SliderFloat("Object Move Speed", &objectMoveSpeed, 0.5f, 20.0f);
+		if (ImGui::Button("Reset Objects"))
+		{
+			reflectPosition = { -2.0f, 0.0f, 0.0f };
+			refractPosition = { 2.0f, 0.0f, 0.0f };
+		}
 
 
 		// Extra practice: add additional widgets such sliders for camera position & camera direction!

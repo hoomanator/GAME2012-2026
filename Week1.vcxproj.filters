@@ -187,5 +187,14 @@
     <None Include="assets\shaders\phong.frag">
       <Filter>Shaders</Filter>
     </None>
+    <None Include="assets\shaders\reflect.frag">
+      <Filter>Shaders</Filter>
+    </None>
+    <None Include="assets\shaders\refract.frag">
+      <Filter>Shaders</Filter>
+    </None>
+    <None Include="assets\shaders\reflect.vert">
+      <Filter>Shaders</Filter>
+    </None>
   </ItemGroup>
 </Project>
