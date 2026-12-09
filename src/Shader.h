@@ -17,3 +17,5 @@ void SendVec4(Vector4 value, const char* name);
 
 void SendMat3(Matrix value, const char* name);
 void SendMat4(Matrix value, const char* name);
+
+void SendMat4Array(GLuint shader, const char* name, Matrix* values, int count);

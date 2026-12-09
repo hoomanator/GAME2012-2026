@@ -160,3 +160,18 @@ int GetUniformLocation(GLuint shader, const char* name)
     }
     return location;
 }
+
+
+void SendMat4Array(GLuint shader, const char* name, Matrix* values, int count)
+{
+    int location = GetUniformLocation(shader, name);
+    float16* v = new float16[count];
+    for (int i = 0; i < count; i++)
+    {
+        v[i] = MatrixToFloatV(values[i]);
+    }
+    glUniformMatrix4fv(location, count, GL_FALSE, (float*)v);
+
+
+    delete[] v;
+}

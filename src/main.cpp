@@ -87,6 +87,88 @@ struct Pixel
 	stbi_uc a = 255;
 };
 
+GLuint CreateTexture(const char* texturePath)
+{
+	int Width = 0;
+	int Height = 0;
+	int Channels = 0;
+	stbi_uc* pixels = stbi_load(texturePath, &Width, &Height, &Channels, 0);
+
+	GLuint texture = GL_NONE;
+	glGenTextures(1, &texture);
+	glBindTexture(GL_TEXTURE_2D, texture);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+	GLint internalFormat = (Channels == 4) ? GL_RGBA : GL_RGB;
+	glTexImage2D(GL_TEXTURE_2D, 0, internalFormat, Width, Height, 0, internalFormat, GL_UNSIGNED_BYTE, pixels);
+	free(pixels);
+	pixels = nullptr;
+	return texture;
+}
+
+
+GLuint CreateSkybox(const char* skyboxFaces[6])
+{
+
+	// const char *skyboxFaces[6] = {
+	//     "./assets/textures/iceriver/posx.bmp",
+	//     "./assets/textures/iceriver/negx.bmp",
+	//     "./assets/textures/iceriver/posy.bmp",
+	//     "./assets/textures/iceriver/negy.bmp",
+	//     "./assets/textures/iceriver/posz.bmp",
+	//     "./assets/textures/iceriver/negz.bmp"};
+	GLuint texSkybox = GL_NONE;
+	glGenTextures(1, &texSkybox);
+	glBindTexture(GL_TEXTURE_CUBE_MAP, texSkybox);
+	glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+	glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+	glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE);
+	glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+	glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+	stbi_set_flip_vertically_on_load(false); // Don't flip skybox textures, as they are already oriented correctly
+	for (int i = 0; i < 6; i++)
+	{
+		int width, height, channels;
+		stbi_uc* pixels = stbi_load(skyboxFaces[i], &width, &height, &channels, 0);
+		if (pixels)
+		{
+			GLint internalFormat = (channels == 4) ? GL_RGBA : GL_RGB;
+			glTexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + i, 0, internalFormat, width, height, 0, internalFormat, GL_UNSIGNED_BYTE, pixels);
+			stbi_image_free(pixels);
+		}
+		else
+		{
+			printf("Failed to load skybox texture: %s\n", skyboxFaces[i]);
+			stbi_image_free(pixels);
+		}
+	}
+	stbi_set_flip_vertically_on_load(true);
+
+	return texSkybox;
+}
+
+void DrawSkyBox(GLuint skybox, GLuint shader, const Mesh& cube, Matrix view, Matrix proj)
+{
+	glUseProgram(shader);
+	Matrix viewSky = view;
+	// you need to remove the translation from the view matrix, so that the skybox is always centered on the camera
+
+	viewSky.m12 = viewSky.m13 = viewSky.m14 = 0.0f;
+	Matrix mvp = viewSky * proj;
+
+	GLint u_mvp = glGetUniformLocation(shader, "u_mvp");
+	glUniformMatrix4fv(u_mvp, 1, GL_FALSE, MatrixToFloat(mvp));
+
+	glBindTexture(GL_TEXTURE_CUBE_MAP, skybox);
+
+	glDepthMask(GL_FALSE); // Disable depth writing for the reflective object
+	DrawMesh(cube);
+	glDepthMask(GL_TRUE); // Re-enable depth writing
+}
+
+
 
 int main()
 {
@@ -109,7 +191,7 @@ int main()
 	}
 
 
-	CreateWindow(SCREEN_WIDTH, SCREEN_HEIGHT, "Week 13 - Environment Mapping");
+	CreateWindow(SCREEN_WIDTH, SCREEN_HEIGHT, "Week 14 - Instancing");
 
 
 	//shaders
@@ -132,6 +214,7 @@ int main()
 	GLuint vsSkybox = CreateShader(GL_VERTEX_SHADER, "./assets/shaders/skybox.vert");
 	GLuint vsReflect = CreateShader(GL_VERTEX_SHADER, "./assets/shaders/reflect.vert");
 	GLuint vsRefract = CreateShader(GL_VERTEX_SHADER, "./assets/shaders/refract.vert");
+	GLuint vsInstancing = CreateShader(GL_VERTEX_SHADER, "./assets/shaders/instancing.vert");
 
 	// Fragment shaders:
 	GLuint fsLines = CreateShader(GL_FRAGMENT_SHADER, "./assets/shaders/lines.frag");
@@ -146,6 +229,7 @@ int main()
 	GLuint fsPhong2 = CreateShader(GL_FRAGMENT_SHADER, "./assets/shaders/phong2.frag");
 	GLuint fsReflect = CreateShader(GL_FRAGMENT_SHADER, "./assets/shaders/reflect.frag");
 	GLuint fsRefract = CreateShader(GL_FRAGMENT_SHADER, "./assets/shaders/refract.frag");
+	GLuint fsInstancing = CreateShader(GL_FRAGMENT_SHADER, "./assets/shaders/instancing.frag");
 
 	// Shader programs:
 	GLuint shaderUniformColor = CreateProgram(vs, fsUniformColor);
@@ -161,6 +245,7 @@ int main()
 	GLuint shaderPhong2 = CreateProgram(vs, fsPhong2);
 	GLuint shaderReflect = CreateProgram(vsReflect, fsReflect);
 	GLuint shaderRefract = CreateProgram(vsRefract, fsRefract);
+	GLuint shaderInstancing = CreateProgram(vsInstancing, fsInstancing);
 
 	// Add the triangle shaders
 	GLuint triangleVs = CreateShader(GL_VERTEX_SHADER, "./assets/shaders/vertex_color.vert");
@@ -268,39 +353,15 @@ int main()
 
 	stbi_set_flip_vertically_on_load(true); // Flip the image vertically when loading, because OpenGL expects the 0.0 coordinate on the y-axis to be at the bottom of the image)
 
-	int carWidth, carHeight, carChannels = 0;
-	stbi_uc* pixelsCar = stbi_load("assets/textures/ct4_grey.png", &carWidth, &carHeight, &carChannels, 0);
+	GLuint carTexture = CreateTexture("assets/textures/ct4_grey.png");
 
-	GLuint carTexture = GL_NONE;
-	glGenTextures(1, &carTexture);
-	glBindTexture(GL_TEXTURE_2D, carTexture);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, carWidth, carHeight, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixelsCar);
-	glGenerateMipmap(GL_TEXTURE_2D);
-	glBindTexture(GL_TEXTURE_2D, GL_NONE);
-	free(pixelsCar);
-	pixelsCar = nullptr;
+	///////////////////////////////////Asteroid Texture//////////////////////////////////////////
+
+	GLuint asteroidTexture = CreateTexture("assets/textures/asteroid/asteroid_color.png");
 
 	/////////////////////////////////// Head Texture //////////////////////////////////////////
 
-	int headWidth, headHeight, headChannels = 0;
-	stbi_uc* pixelsHead = stbi_load("assets/textures/head.png", &headWidth, &headHeight, &headChannels, 0);
-
-	GLuint headTexture = GL_NONE;
-	glGenTextures(1, &headTexture);
-	glBindTexture(GL_TEXTURE_2D, headTexture);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-	glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, headWidth, headHeight, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixelsHead);
-	glGenerateMipmap(GL_TEXTURE_2D);
-	glBindTexture(GL_TEXTURE_2D, GL_NONE);
-	free(pixelsHead);
-	pixelsHead = nullptr;
+	GLuint headTexture = CreateTexture("assets/textures/head.png");
 
 	///////////////////////////////// Gradient Texture ////////////////////////////
 
@@ -341,60 +402,33 @@ int main()
 
 
 	///// skybox texture
-	/*const char* skyboxFaces[6] =
-	{
+	const char* skyboxFaces1[6] = {
 		"./assets/textures/skybox/sky_x+.png",
 		"./assets/textures/skybox/sky_x-.png",
 		"./assets/textures/skybox/sky_y+.png",
 		"./assets/textures/skybox/sky_y-.png",
 		"./assets/textures/skybox/sky_z+.png",
-		"./assets/textures/skybox/sky_z-.png"
-	};*/
+		"./assets/textures/skybox/sky_z-.png" };
 
-	const char* skyboxFaces[6] =
-	{
+	GLuint texSkybox1 = CreateSkybox(skyboxFaces1);
+
+
+	/// Skybox 2
+	const char* skyboxFaces2[6] = {
 		"./assets/textures/iceriver/posx.bmp",
 		"./assets/textures/iceriver/negx.bmp",
 		"./assets/textures/iceriver/posy.bmp",
 		"./assets/textures/iceriver/negy.bmp",
 		"./assets/textures/iceriver/posz.bmp",
-		"./assets/textures/iceriver/negz.bmp"
-	};
-
-	GLuint skyboxTexture = GL_NONE;
-	glGenTextures(1, &skyboxTexture);
-	glBindTexture(GL_TEXTURE_CUBE_MAP, skyboxTexture);
-	glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-	glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-	glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_R, GL_CLAMP_TO_EDGE);
-	glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-	glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-	stbi_set_flip_vertically_on_load(false);
-	for (int i = 0; i < 6; i++)
-	{
-		int width, height, channels;
-		stbi_uc* pixels = stbi_load(skyboxFaces[i], &width, &height, &channels, 0);
-		if (pixels)
-		{
-			int format = (channels == 3) ? GL_RGB : GL_RGBA;
-			glTexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + i, 0, format, width, height, 0, format, GL_UNSIGNED_BYTE, pixels);
-			stbi_image_free(pixels);
-		}
-		else
-		{
-			printf("Failed to load skybox texture: %s\n", skyboxFaces[i]);
-		}
-	}
-	// Restore flipping only AFTER all 6 cubemap faces are loaded
-	stbi_set_flip_vertically_on_load(true);
-
+		"./assets/textures/iceriver/negz.bmp" };
+	GLuint texSkybox2 = CreateSkybox(skyboxFaces2);
 
 	////////////////////////////////////////////////////////////////////////////
 
-	// Create Mesh
-	//An OBJ file stores the physical 3D geometry of a model (such as vertices, faces, normals, and UV coordinates), while an MTL (Material Template Library) file stores the appearance and surface properties (such as colors, shininess, transparency, and links to texture images)
-	//git add -f *.obj  (your gitignore file may be ignoring .obj files, so you may need to force add them to your repo)
-	Mesh shapeMesh, cubeMesh, sphereMesh, knotMesh, planeMesh, headMesh, rockMesh, torusMesh, ct4Mesh, dynoMesh;
+// Create Mesh
+//An OBJ file stores the physical 3D geometry of a model (such as vertices, faces, normals, and UV coordinates), while an MTL (Material Template Library) file stores the appearance and surface properties (such as colors, shininess, transparency, and links to texture images)
+//git add -f *.obj  (your gitignore file may be ignoring .obj files, so you may need to force add them to your repo)
+	Mesh shapeMesh, cubeMesh, sphereMesh, knotMesh, planeMesh, headMesh, rockMesh, torusMesh, ct4Mesh, dynoMesh, asteroidMesh;
 	CreateMesh(&shapeMesh, PLANE);
 	CreateMesh(&cubeMesh, CUBE);
 	CreateMesh(&sphereMesh, SPHERE);
@@ -405,6 +439,7 @@ int main()
 	CreateMesh(&torusMesh, TORUS);
 	CreateMesh(&ct4Mesh, "assets/meshes/ct4.obj");
 	CreateMesh(&dynoMesh, "assets/meshes/dynotex.obj");
+	CreateMesh(&asteroidMesh, "assets/meshes/asteroid.obj");
 
 
 	//////////////////Lighting///////////////////////////
@@ -423,6 +458,25 @@ int main()
 	Vector3 reflectPosition = { -2.0f, 0.0f, 0.0f };
 	Vector3 refractPosition = { 2.0f, 0.0f, 0.0f };
 	float objectMoveSpeed = 3.0f;
+
+
+	/////////////////Asteroids positions////////////////////////////
+
+	std::vector<Matrix> asteroids(100);
+	std::uniform_real_distribution<float> radius(4.0f, 6.0f);
+	std::uniform_real_distribution<float> height(-0.4f, 0.4f);
+	std::uniform_real_distribution<float> size(0.08f, 0.25f); // asteroid.obj is ~2 units wide, so shrink it
+	std::uniform_real_distribution<float> axisComp(-1.0f, 1.0f);
+	std::uniform_real_distribution<float> spin(0.0f, 2.0f * PI);
+	for (int i = 0; i < asteroids.size(); i++)
+	{
+		float angle = i / (float)asteroids.size() * 2.0f * PI;
+		float r = radius(rng);
+		float s = size(rng);
+		Vector3 axis = Vector3Normalize(Vector3{ axisComp(rng), axisComp(rng), axisComp(rng) + 0.01f });
+		// scale -> random tumble -> place on the ring
+		asteroids[i] = MatrixScale(s, s, s) * MatrixRotate(axis, spin(rng)) * MatrixTranslate(sinf(angle) * r, height(rng), cosf(angle) * r);
+	}
 
 	/////////////////////////////////////////////
 
@@ -575,7 +629,7 @@ int main()
 			GLint u_cubemap = glGetUniformLocation(shaderSkybox, "u_cubemap");
 			glUniform1i(u_cubemap, 0);
 			glActiveTexture(GL_TEXTURE0);
-			glBindTexture(GL_TEXTURE_CUBE_MAP, skyboxTexture);
+			glBindTexture(GL_TEXTURE_CUBE_MAP, texSkybox1);
 			glDepthMask(GL_FALSE); // Disable depth writing for skybox
 			DrawMesh(cubeMesh);
 			glDepthMask(GL_TRUE);
@@ -639,6 +693,10 @@ int main()
 
 		case 4:
 		{
+			// skybox + environment mapping
+			// Add an imgui slider float from 1.0 to 3.0 that changes the reflective index (u_ration)
+			//  Add FPS camera to see all 6 faces of the skybox
+			//  Add FPS controls to objects & make a key to cycle between controlling reflected and refracted object
 			glUseProgram(shaderSkybox);
 			GLint u_mvp = glGetUniformLocation(shaderSkybox, "u_mvp");
 			Matrix world2 = MatrixIdentity(); // static skybox (no spinning)
@@ -656,7 +714,7 @@ int main()
 			GLint u_cubemap = glGetUniformLocation(shaderSkybox, "u_cubemap");
 			glUniform1i(u_cubemap, 0);
 			glActiveTexture(GL_TEXTURE0);
-			glBindTexture(GL_TEXTURE_CUBE_MAP, skyboxTexture);
+			glBindTexture(GL_TEXTURE_CUBE_MAP, texSkybox2);
 			glDepthMask(GL_FALSE); // Disable depth writing for skybox
 			DrawMesh(cubeMesh);
 			glDepthMask(GL_TRUE);
@@ -673,7 +731,6 @@ int main()
 			glUniform1i(glGetUniformLocation(shaderReflect, "u_cubemap"), 0);
 			DrawMesh(cubeMesh);
 
-
 			// Refractive cube (right)
 			glUseProgram(shaderRefract);
 			world = MatrixTranslate(refractPosition.x, refractPosition.y, refractPosition.z);
@@ -682,7 +739,7 @@ int main()
 			glUniformMatrix4fv(glGetUniformLocation(shaderRefract, "u_mvp"), 1, GL_FALSE, MatrixToFloat(mvp));
 			glUniform3f(glGetUniformLocation(shaderRefract, "u_cameraPosition"), cameraPosition.x, cameraPosition.y, cameraPosition.z);
 			glUniform1i(glGetUniformLocation(shaderRefract, "u_cubemap"), 0);
-			glUniform1f(glGetUniformLocation(shaderRefract, "u_refractiveRatio"), 1.0f / refractionIndex); // air (1.0) -> material			
+			glUniform1f(glGetUniformLocation(shaderRefract, "u_refractiveRatio"), 1.0f / refractionIndex); // air (1.0) -> material
 			DrawMesh(cubeMesh);
 			break;
 		}
@@ -704,14 +761,26 @@ int main()
 
 		case 6:
 		{
-			glUseProgram(shaderNormals);
+			DrawSkyBox(texSkybox1, shaderSkybox, cubeMesh, view, proj);
 
-			GLint u_mvp = glGetUniformLocation(shaderNormals, "u_mvp");
-			Matrix world2 = MatrixRotateY(100.0f * tt * DEG2RAD) * MatrixRotateX(100.0f * tt * DEG2RAD);
-			Matrix mvp2 = world2 * view * proj;
-			glUniformMatrix4fv(u_mvp, 1, GL_FALSE, MatrixToFloat(mvp2));
+			glUseProgram(shaderInstancing);
 
-			DrawMesh(cubeMesh);
+			GLint u_orbit = glGetUniformLocation(shaderInstancing, "u_orbit");
+			glUniformMatrix4fv(u_orbit, 1, GL_FALSE, MatrixToFloat(MatrixRotateY(5.0f * tt * DEG2RAD)));
+
+			// Look up uniforms on the program that is actually bound (shaderInstancing).
+			// Each asteroid's world matrix comes from u_world[gl_InstanceID], so u_mvp only needs view * proj.
+			GLint u_mvp = glGetUniformLocation(shaderInstancing, "u_mvp");
+			projection_type = PERSPECTIVE;
+			Matrix viewProj = view * proj;
+			glUniformMatrix4fv(u_mvp, 1, GL_FALSE, MatrixToFloat(viewProj));
+			GLint u_tex = glGetUniformLocation(shaderInstancing, "u_tex");
+			glUniform1i(u_tex, 0);
+			glActiveTexture(GL_TEXTURE0);
+			glBindTexture(GL_TEXTURE_2D, asteroidTexture);
+			SendMat4Array(shaderInstancing, "u_world", asteroids.data(), asteroids.size());
+			DrawMeshInstanced(asteroidMesh, 100);
+
 			break;
 		}
 
@@ -819,9 +888,10 @@ int main()
 
 			DrawMesh(sphereMesh);
 
-			//To render our light as a color sphere
+			// To render our light as a color sphere
 			glUseProgram(shaderUniformColor);
-			Matrix world2 = MatrixScale(lightRadius, lightRadius, lightRadius) * MatrixTranslate(lightPosition.x, lightPosition.y, lightPosition.z);;
+			Matrix world2 = MatrixScale(lightRadius, lightRadius, lightRadius) * MatrixTranslate(lightPosition.x, lightPosition.y, lightPosition.z);
+			;
 			Matrix mvp2 = world2 * view * proj;
 			GLint u_mvp2 = glGetUniformLocation(shaderUniformColor, "u_mvp");
 			glUniformMatrix4fv(u_mvp2, 1, GL_FALSE, MatrixToFloat(mvp2));
@@ -829,13 +899,12 @@ int main()
 			glUniform3f(u_color, 1.0f, 1.0f, 1.0f);
 			GLint u_intensity = glGetUniformLocation(shaderUniformColor, "u_intensity");
 			glUniform1f(u_intensity, 1.0f);
-			//Draw our light as a sphere
+			// Draw our light as a sphere
 			glPolygonMode(GL_FRONT_AND_BACK, GL_LINE);
 			DrawMesh(sphereMesh);
 			glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
 			break;
 		}
-
 		}
 
 		// Write our widget code within begin/end gui loop!

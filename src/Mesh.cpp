@@ -187,3 +187,12 @@ void Upload(Mesh* mesh)
 	mesh->tbo = tbo;
 	mesh->ebo = ebo;
 }
+
+void DrawMeshInstanced(const Mesh& mesh, int instanceCount) {
+	glBindVertexArray(mesh.vao);
+	if (mesh.ebo != GL_NONE)
+		glDrawElementsInstanced(GL_TRIANGLES, mesh.count, GL_UNSIGNED_SHORT, nullptr, instanceCount);
+	else
+		glDrawArraysInstanced(GL_TRIANGLES, 0, mesh.count, instanceCount);
+	glBindVertexArray(GL_NONE);
+}

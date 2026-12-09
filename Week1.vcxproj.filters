@@ -196,5 +196,14 @@
     <None Include="assets\shaders\reflect.vert">
       <Filter>Shaders</Filter>
     </None>
+    <None Include="assets\shaders\instancing.frag">
+      <Filter>Shaders</Filter>
+    </None>
+    <None Include="assets\shaders\instancing.vert">
+      <Filter>Shaders</Filter>
+    </None>
+    <None Include="assets\shaders\refract.vert">
+      <Filter>Shaders</Filter>
+    </None>
   </ItemGroup>
 </Project>
